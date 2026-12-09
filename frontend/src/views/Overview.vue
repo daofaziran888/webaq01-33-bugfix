@@ -35,9 +35,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 
 import { loadOverview } from '@/api/local-service'
+import { storageKey } from '@/data/local-store'
 import type { OverviewResult } from '@/data/types'
 
 const cards = ref<OverviewResult['cards']>([])
@@ -49,5 +50,17 @@ function refresh() {
   moduleRows.value = payload.modules
 }
 
-onMounted(refresh)
+// 另一个已经打开的页面写入同一份存储时，概览同步刷新
+function onStorage(event: StorageEvent) {
+  if (event.key === storageKey() || event.key === null) refresh()
+}
+
+onMounted(() => {
+  refresh()
+  window.addEventListener('storage', onStorage)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('storage', onStorage)
+})
 </script>

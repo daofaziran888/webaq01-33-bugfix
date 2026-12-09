@@ -1,4 +1,4 @@
-import { listRows, saveRows } from '@/data/local-store'
+import { listRows, mutateRows } from '@/data/local-store'
 import type { EntryRow } from '@/data/types'
 
 export const MODULE = 'air'
@@ -46,30 +46,37 @@ export function isAirExceeding(row: EntryRow): { so2: boolean; nox: boolean; ove
   return { so2: so2High, nox: noxHigh, overall: so2High || noxHigh }
 }
 
-/** 气体分析确认时触发报警（写入者：air→alert） */
+/** 气体分析确认时触发报警（写入者：air→alert）
+ *  同一条气体分析只触发一份报警，重复提交时回写最新读数。 */
 export function checkAirAndAlert(airRow: EntryRow): EntryRow | null {
   const exceeding = isAirExceeding(airRow)
   if (!exceeding.overall) return null
-  const alertRows = listRows('alert')
-  const id = Math.max(0, ...alertRows.map((r) => Number(r.id) || 0)) + 1
   const parts: string[] = []
   if (exceeding.so2) parts.push(`SO2超标(${airRow['二氧化硫']})`)
   if (exceeding.nox) parts.push(`NOx超标(${airRow['氮氧化物']})`)
-  const alert: EntryRow = {
-    id,
-    status: '草稿',
-    pending: true,
-    abnormal: true,
-    监测项目: `气体-${airRow['监测点位'] || '未知点位'}`,
-    超标倍数: parts.join('；'),
-    通知对象: String(airRow['负责人'] || '监控中心'),
-    登记编号: `ALRT-${String(id).padStart(4, '0')}`,
-    负责人: String(airRow['负责人'] || '系统'),
-    生效版本: `v1.${id}`,
-    附注: `由气体分析#${airRow.id}自动触发`,
-  }
-  saveRows('alert', [...alertRows, alert])
-  return alert
+  const factor = parts.join('；')
+  return mutateRows('alert', (rows) => {
+    const existing = rows.find((r) => String(r['附注'] || '').includes(`由气体分析#${airRow.id}自动触发`))
+    if (existing) {
+      const updated: EntryRow = { ...existing, 超标倍数: factor }
+      return { rows: rows.map((r) => (Number(r.id) === Number(existing.id) ? updated : r)), result: updated }
+    }
+    const id = Math.max(0, ...rows.map((r) => Number(r.id) || 0)) + 1
+    const alert: EntryRow = {
+      id,
+      status: '草稿',
+      pending: true,
+      abnormal: true,
+      监测项目: `气体-${airRow['监测点位'] || '未知点位'}`,
+      超标倍数: factor,
+      通知对象: String(airRow['负责人'] || '监控中心'),
+      登记编号: `ALRT-${String(id).padStart(4, '0')}`,
+      负责人: String(airRow['负责人'] || '系统'),
+      生效版本: `v1.${id}`,
+      附注: `由气体分析#${airRow.id}自动触发`,
+    }
+    return { rows: [...rows, alert], result: alert }
+  })
 }
 
 /** 获取点位气体趋势 */

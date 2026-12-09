@@ -22,6 +22,9 @@ export default defineConfig({
     outDir: 'dist',
     rollupOptions: { input: { app: 'index.html', desk: 'desk.html' } },
     sourcemap: false,
+    // 首屏脚本要控制在核查动作可操作前的预算内：关掉模块预加载，
+    // 关联视图与领域模块在用户走到对应页面、点下动作时才拉取。
+    modulePreload: false,
   },
   test: {
     environment: 'jsdom',

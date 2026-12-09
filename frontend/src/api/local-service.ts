@@ -1,10 +1,13 @@
 import { MODULE_BY_KEY } from '@/data/modules'
-import { allRows, listRows, resetRows, saveRows } from '@/data/local-store'
+import { allRows, listRows, mutateRows, resetRows } from '@/data/local-store'
 import type { ActionResult, EntryRow, ModuleMeta, OverviewResult, PageResult } from '@/data/types'
 import { domainFor } from '@/domain'
 
 // 会写进数据的「往回走」动作：命中就把这条记录标成异常态，看板上能一眼看出来。
 const NEGATIVE_ACTIONS = ['撤回', '撤销', '作废', '拒绝', '驳回', '停用', '忽略', '下线', '回滚']
+
+// 已撤回是终态：失效的交接不能再写成已接受，被撤回的样品也不能再当作已签收。
+const WITHDRAWN_STATUS = '已撤回'
 
 export function moduleMeta(key: string): ModuleMeta {
   const meta = MODULE_BY_KEY.get(key)
@@ -29,54 +32,64 @@ export function listEntries(key: string, filters: Record<string, string> = {}): 
   return { items: matched, total: matched.length, page: 1, size: matched.length }
 }
 
-export function createEntry(key: string, values: Record<string, string>): ActionResult {
+export async function createEntry(key: string, values: Record<string, string>): Promise<ActionResult> {
   const meta = moduleMeta(key)
-  const missing = domainFor(key).validate(values)
+  const domain = await domainFor(key)
+  const missing = domain.validate(values)
   if (missing.length) {
     return { ok: false, message: `缺少必填字段：${missing.join('、')}` }
   }
-  const rows = listRows(key)
-  const id = Math.max(0, ...rows.map((row) => Number(row.id) || 0)) + 1
-  const entry: EntryRow = {
-    id,
-    ...Object.fromEntries(meta.fields.map((field) => [field, values[field]?.trim() ?? ''])),
-    status: meta.statuses[0],
-    pending: true,
-    abnormal: false,
-  }
-  saveRows(key, [...rows, entry])
-  return { ok: true, message: `${meta.entity}已登记` }
+  const entry = mutateRows(key, (rows) => {
+    const id = Math.max(0, ...rows.map((row) => Number(row.id) || 0)) + 1
+    const created: EntryRow = {
+      id,
+      ...Object.fromEntries(meta.fields.map((field) => [field, values[field]?.trim() ?? ''])),
+      status: meta.statuses[0],
+      pending: true,
+      abnormal: false,
+    }
+    return { rows: [...rows, created], result: created }
+  })
+  return { ok: true, message: `${meta.entity}已登记`, row: entry }
 }
 
-export function runAction(key: string, id: number, action: string): ActionResult {
+export async function runAction(key: string, id: number, action: string): Promise<ActionResult> {
   const meta = moduleMeta(key)
-  const target = domainFor(key).actionTarget(action)
+  const domain = await domainFor(key)
+  const target = domain.actionTarget(action)
   if (!target) {
     return { ok: false, message: `${meta.entity}没有登记「${action}」这个动作` }
   }
-  const rows = listRows(key)
-  const index = rows.findIndex((row) => Number(row.id) === id)
-  if (index < 0) {
-    return { ok: false, message: `没有找到编号为 ${id} 的${meta.entity}` }
-  }
   const hold = meta.hold
-  if (hold && action === hold.action) {
-    const link = rows[index][hold.match_field]
-    if (!link || listRows(hold.source).some(row => row[hold.match_field] === link && row.status === hold.source_status)) {
-      return { ok: false, message: hold.message }
-    }
-  }
   const lastStatus = meta.statuses[meta.statuses.length - 1]
-  const updated: EntryRow = {
-    ...rows[index],
-    status: target,
-    pending: target !== lastStatus && target !== '已确认',
-    abnormal: NEGATIVE_ACTIONS.some((verb) => action.startsWith(verb)),
-  }
-  const next = [...rows]
-  next[index] = updated
-  saveRows(key, next)
-  return { ok: true, message: `${meta.entity}已${action}，当前状态「${target}」` }
+  return mutateRows(key, (rows): { rows: EntryRow[]; result: ActionResult } => {
+    const index = rows.findIndex((row) => Number(row.id) === id)
+    if (index < 0) {
+      return { rows, result: { ok: false, message: `没有找到编号为 ${id} 的${meta.entity}` } }
+    }
+    const current = rows[index]
+    if (String(current.status) === WITHDRAWN_STATUS) {
+      return {
+        rows,
+        result: { ok: false, message: `${meta.entity}#${id}已撤回，失效的交接不能再执行「${action}」` },
+      }
+    }
+    if (hold && action === hold.action) {
+      const link = current[hold.match_field]
+      if (!link || listRows(hold.source).some(row => row[hold.match_field] === link && row.status === hold.source_status)) {
+        return { rows, result: { ok: false, message: hold.message } }
+      }
+    }
+    const updated: EntryRow = {
+      ...current,
+      status: target,
+      pending: target !== lastStatus && target !== '已确认',
+      abnormal: NEGATIVE_ACTIONS.some((verb) => action.startsWith(verb)),
+    }
+    const next = [...rows]
+    next[index] = updated
+    return { rows: next, result: { ok: true, message: `${meta.entity}已${action}，当前状态「${target}」`, row: updated } }
+  })
 }
 
 export function resetModule(key: string): PageResult {
@@ -100,7 +113,7 @@ export function exportEntries(
   for (const row of filterRows(listRows(key), filters)) {
     lines.push([row.id, ...meta.fields.map((field) => row[field] ?? ''), row.status].map(csvCell).join(','))
   }
-  return { filename: `${meta.key}.csv`, content: `\uFEFF${lines.join('\n')}` }
+  return { filename: `${meta.key}.csv`, content: `﻿${lines.join('\n')}` }
 }
 
 export function downloadEntries(key: string, filters: Record<string, string> = {}): void {

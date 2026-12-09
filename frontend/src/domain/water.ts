@@ -1,4 +1,4 @@
-import { listRows, saveRows } from '@/data/local-store'
+import { listRows, mutateRows } from '@/data/local-store'
 import type { EntryRow } from '@/data/types'
 
 export const MODULE = 'water'
@@ -52,37 +52,45 @@ export function getExceedingWaterRecords(): EntryRow[] {
   return listRows('water').filter((r) => isWaterExceeding(r).overall)
 }
 
-/** 触发超标报警（写入者：water→alert） */
+/** 触发超标报警（写入者：water→alert）
+ *  同一条水质记录只触发一份报警，重复提交时回写最新读数。 */
 export function triggerAlertForWater(waterRow: EntryRow): EntryRow | null {
   const exceeding = isWaterExceeding(waterRow)
   if (!exceeding.overall) return null
 
-  const alertRows = listRows('alert')
-  const id = Math.max(0, ...alertRows.map((r) => Number(r.id) || 0)) + 1
   const reasons: string[] = []
   if (exceeding.dissolved) reasons.push(`溶解氧低于${DISSOLVED_OXYGEN_MIN}`)
   if (exceeding.turbidity) reasons.push(`浊度超过${TURBIDITY_MAX}`)
+  const factor = reasons.join('；')
 
-  const alert: EntryRow = {
-    id,
-    status: '草稿',
-    pending: true,
-    abnormal: true,
-    监测项目: `水质-${waterRow['采样点位'] || '未知点位'}`,
-    超标倍数: reasons.join('；'),
-    通知对象: String(waterRow['负责人'] || '监控中心'),
-    登记编号: `ALRT-${String(id).padStart(4, '0')}`,
-    负责人: String(waterRow['负责人'] || '系统'),
-    生效版本: `v1.${id}`,
-    附注: `由水质记录#${waterRow.id}自动触发`,
-  }
-  saveRows('alert', [...alertRows, alert])
-  return alert
+  return mutateRows('alert', (rows) => {
+    const existing = rows.find((r) => String(r['附注'] || '').includes(`由水质记录#${waterRow.id}自动触发`))
+    if (existing) {
+      const updated: EntryRow = { ...existing, 超标倍数: factor }
+      return { rows: rows.map((r) => (Number(r.id) === Number(existing.id) ? updated : r)), result: updated }
+    }
+    const id = Math.max(0, ...rows.map((r) => Number(r.id) || 0)) + 1
+    const alert: EntryRow = {
+      id,
+      status: '草稿',
+      pending: true,
+      abnormal: true,
+      监测项目: `水质-${waterRow['采样点位'] || '未知点位'}`,
+      超标倍数: factor,
+      通知对象: String(waterRow['负责人'] || '监控中心'),
+      登记编号: `ALRT-${String(id).padStart(4, '0')}`,
+      负责人: String(waterRow['负责人'] || '系统'),
+      生效版本: `v1.${id}`,
+      附注: `由水质记录#${waterRow.id}自动触发`,
+    }
+    return { rows: [...rows, alert], result: alert }
+  })
 }
 
-/** 确认水质记录时自动触发报警检测（水质的「提交确认」副作用） */
+/** 确认水质记录时自动触发报警检测（水质的「提交确认」副作用）
+ *  动作落盘后的记录状态是「待确认」，草稿与待确认都视为本次提交。 */
 export function submitWaterWithAlertCheck(waterRow: EntryRow): { confirmed: boolean; alert: EntryRow | null } {
-  if (waterRow.status !== '草稿') return { confirmed: false, alert: null }
+  if (waterRow.status !== '草稿' && waterRow.status !== '待确认') return { confirmed: false, alert: null }
   const alert = triggerAlertForWater(waterRow)
   return { confirmed: true, alert }
 }

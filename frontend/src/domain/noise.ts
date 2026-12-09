@@ -1,4 +1,4 @@
-import { listRows, saveRows } from '@/data/local-store'
+import { listRows, mutateRows } from '@/data/local-store'
 import type { EntryRow } from '@/data/types'
 
 export const MODULE = 'noise'
@@ -42,26 +42,33 @@ export function isNoiseExceeding(row: EntryRow): boolean {
   return !isNaN(db) && db > NOISE_THRESHOLD_DB
 }
 
-/** 噪声记录确认时触发超标报警（写入者：noise→alert） */
+/** 噪声记录确认时触发超标报警（写入者：noise→alert）
+ *  同一条噪声记录只触发一份报警，重复提交时回写最新读数。 */
 export function checkNoiseAndAlert(noiseRow: EntryRow): EntryRow | null {
   if (!isNoiseExceeding(noiseRow)) return null
-  const alertRows = listRows('alert')
-  const id = Math.max(0, ...alertRows.map((r) => Number(r.id) || 0)) + 1
-  const alert: EntryRow = {
-    id,
-    status: '草稿',
-    pending: true,
-    abnormal: true,
-    监测项目: `噪声-${noiseRow['监测点位'] || '未知点位'}`,
-    超标倍数: `分贝读数 ${noiseRow['分贝读数']}dB 超过阈值 ${NOISE_THRESHOLD_DB}dB`,
-    通知对象: String(noiseRow['负责人'] || '监控中心'),
-    登记编号: `ALRT-${String(id).padStart(4, '0')}`,
-    负责人: String(noiseRow['负责人'] || '系统'),
-    生效版本: `v1.${id}`,
-    附注: `由噪声记录#${noiseRow.id}自动触发`,
-  }
-  saveRows('alert', [...alertRows, alert])
-  return alert
+  const factor = `分贝读数 ${noiseRow['分贝读数']}dB 超过阈值 ${NOISE_THRESHOLD_DB}dB`
+  return mutateRows('alert', (rows) => {
+    const existing = rows.find((r) => String(r['附注'] || '').includes(`由噪声记录#${noiseRow.id}自动触发`))
+    if (existing) {
+      const updated: EntryRow = { ...existing, 超标倍数: factor }
+      return { rows: rows.map((r) => (Number(r.id) === Number(existing.id) ? updated : r)), result: updated }
+    }
+    const id = Math.max(0, ...rows.map((r) => Number(r.id) || 0)) + 1
+    const alert: EntryRow = {
+      id,
+      status: '草稿',
+      pending: true,
+      abnormal: true,
+      监测项目: `噪声-${noiseRow['监测点位'] || '未知点位'}`,
+      超标倍数: factor,
+      通知对象: String(noiseRow['负责人'] || '监控中心'),
+      登记编号: `ALRT-${String(id).padStart(4, '0')}`,
+      负责人: String(noiseRow['负责人'] || '系统'),
+      生效版本: `v1.${id}`,
+      附注: `由噪声记录#${noiseRow.id}自动触发`,
+    }
+    return { rows: [...rows, alert], result: alert }
+  })
 }
 
 /** 获取点位噪声趋势 */

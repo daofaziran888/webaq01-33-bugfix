@@ -1,4 +1,4 @@
-import { listRows, saveRows } from '@/data/local-store'
+import { listRows, mutateRows } from '@/data/local-store'
 import type { EntryRow } from '@/data/types'
 
 export const MODULE = 'transfer'
@@ -81,28 +81,69 @@ export function buildSampleTrace(sampleCode: string) {
   }
 }
 
-/** 样品流转确认后触发标样核查（写入者：transfer→calibration） */
+/** 样品流转确认后触发标样核查（写入者：transfer→calibration）
+ *  同一条流转记录只建议一次，重复提交不会开出两份核查。 */
 export function suggestCalibrationForSample(sampleCode: string): EntryRow | null {
   const transfers = listRows('transfer').filter((r) =>
     String(r['样品编号']).includes(sampleCode) && r.status === '已确认'
   )
   if (transfers.length === 0) return null
+  const source = transfers[transfers.length - 1]
 
-  const calRows = listRows('calibration')
-  const id = Math.max(0, ...calRows.map((r) => Number(r.id) || 0)) + 1
-  const cal: EntryRow = {
-    id,
-    status: '草稿',
-    pending: true,
-    abnormal: false,
-    标样编号: `CAL-${sampleCode.substring(0, 8)}`,
-    标样浓度: '待测定',
-    核查结果: '未核查',
-    登记编号: `CALI-${String(id).padStart(4, '0')}`,
-    负责人: transfers[transfers.length - 1]['负责人'] || '质控组',
-    生效版本: `v1.${id}`,
-    附注: `由样品流转#${transfers[transfers.length - 1].id}建议核查`,
-  }
-  saveRows('calibration', [...calRows, cal])
-  return cal
+  return mutateRows('calibration', (rows) => {
+    const existing = rows.find((r) => String(r['附注'] || '').includes(`由样品流转#${source.id}建议核查`))
+    if (existing) return { rows, result: existing }
+    const id = Math.max(0, ...rows.map((r) => Number(r.id) || 0)) + 1
+    const cal: EntryRow = {
+      id,
+      status: '草稿',
+      pending: true,
+      abnormal: false,
+      标样编号: `CAL-${sampleCode.substring(0, 8)}`,
+      标样浓度: '待测定',
+      核查结果: '未核查',
+      登记编号: `CALI-${String(id).padStart(4, '0')}`,
+      负责人: source['负责人'] || '质控组',
+      生效版本: `v1.${id}`,
+      附注: `由样品流转#${source.id}建议核查`,
+    }
+    return { rows: [...rows, cal], result: cal }
+  })
+}
+
+/** 取编号末段作为溯源令牌（SMP-INT76 → INT76，SAMPLE-0001 → 0001） */
+function codeToken(code: string): string {
+  const parts = String(code).split(/[^A-Za-z0-9]+/).filter(Boolean)
+  return parts.length > 0 ? parts[parts.length - 1] : String(code)
+}
+
+/** 样品关联的标样核查（消费者：transfer→calibration） */
+export function getCalibrationsForTransferSample(sampleCode: string): EntryRow[] {
+  const token = codeToken(sampleCode)
+  if (!token) return []
+  return listRows('calibration').filter((r) => {
+    const code = String(r['标样编号'] || '')
+    const other = codeToken(code)
+    return other !== '' && (code.includes(token) || token.includes(other))
+  })
+}
+
+/** 样品关联核查所触发的报警（消费者：transfer→calibration→alert）
+ *  送样单被撤回后仍能从这里进入实际报警，核对原已完成的核查结果。 */
+export function getAlertsForTransferSample(sampleCode: string): EntryRow[] {
+  const calibrations = getCalibrationsForTransferSample(sampleCode)
+  if (calibrations.length === 0) return []
+  const ids = new Set(calibrations.map((c) => Number(c.id)))
+  const codes = new Set(calibrations.map((c) => String(c['标样编号'] || '')))
+  return listRows('alert').filter((a) => {
+    const note = String(a['附注'] || '')
+    for (const id of ids) {
+      if (note.includes(`标样核查#${id}`)) return true
+    }
+    const project = String(a['监测项目'] || '')
+    for (const code of codes) {
+      if (code !== '' && project === `标样核查-${code}`) return true
+    }
+    return false
+  })
 }

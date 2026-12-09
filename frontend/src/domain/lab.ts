@@ -1,4 +1,4 @@
-import { listRows, saveRows } from '@/data/local-store'
+import { listRows, mutateRows } from '@/data/local-store'
 import type { EntryRow } from '@/data/types'
 
 export const MODULE = 'lab'
@@ -47,25 +47,28 @@ export function getWaterRecordsForLabSample(sampleCode: string): EntryRow[] {
   )
 }
 
-/** 生成分析报告后触发审核（写入者：lab→audit） */
+/** 生成分析报告后触发审核（写入者：lab→audit）
+ *  同一份报告只生成一条审核任务，重复提交不会开出两份。 */
 export function createAuditForLabReport(labRow: EntryRow): EntryRow | null {
   if (labRow.status !== '已确认') return null
-  const auditRows = listRows('audit')
-  const id = Math.max(0, ...auditRows.map((r) => Number(r.id) || 0)) + 1
-  const audit: EntryRow = {
-    id,
-    status: '草稿',
-    pending: true,
-    abnormal: false,
-    审核编号: `AUDIT-${String(id).padStart(4, '0')}`,
-    审核结论: '待审核',
-    审核日期: new Date().toISOString().slice(0, 10),
-    登记编号: `AUDIT-${String(id).padStart(4, '0')}`,
-    负责人: String(labRow['负责人'] || '审核组'),
-    生效版本: `v1.${id}`,
-    附注: `关联分析报告 ${labRow['样本编号']}`,
-  }
-  saveRows('audit', [...auditRows, audit])
-  return audit
+  return mutateRows('audit', (rows) => {
+    const existing = rows.find((r) => String(r['附注'] || '') === `关联分析报告 ${labRow['样本编号']}`)
+    if (existing) return { rows, result: existing }
+    const id = Math.max(0, ...rows.map((r) => Number(r.id) || 0)) + 1
+    const audit: EntryRow = {
+      id,
+      status: '草稿',
+      pending: true,
+      abnormal: false,
+      审核编号: `AUDIT-${String(id).padStart(4, '0')}`,
+      审核结论: '待审核',
+      审核日期: new Date().toISOString().slice(0, 10),
+      登记编号: `AUDIT-${String(id).padStart(4, '0')}`,
+      负责人: String(labRow['负责人'] || '审核组'),
+      生效版本: `v1.${id}`,
+      附注: `关联分析报告 ${labRow['样本编号']}`,
+    }
+    return { rows: [...rows, audit], result: audit }
+  })
 }
 

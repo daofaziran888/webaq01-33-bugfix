@@ -1,4 +1,4 @@
-import { listRows, saveRows } from '@/data/local-store'
+import { listRows, mutateRows } from '@/data/local-store'
 import type { EntryRow } from '@/data/types'
 
 export const MODULE = 'alert'
@@ -55,26 +55,67 @@ export function alertSummaryByProject(): Record<string, number> {
   return summary
 }
 
-/** 确认报警后生成班次交班待办（写入者：alert→handover） */
+/** 确认报警后生成班次交班待办（写入者：alert→handover）
+ *  同一报警只生成一条待办，重复发出不会塞给交班页两份。 */
 export function createHandoverOnAlertConfirm(alertRow: EntryRow): EntryRow | null {
   if (alertRow.status !== '已确认') return null
-  const handoverRows = listRows('handover')
-  const id = Math.max(0, ...handoverRows.map((r) => Number(r.id) || 0)) + 1
-  const todo: EntryRow = {
-    id,
-    status: '草稿',
-    pending: true,
-    abnormal: true,
-    交班人员: String(alertRow['负责人'] || '当前班次'),
-    接班人员: '下一班次',
-    待办事项: `超标报警待处理：${alertRow['监测项目']} - ${alertRow['超标倍数']}`,
-    登记编号: `HAND-${String(id).padStart(4, '0')}`,
-    负责人: String(alertRow['通知对象'] || '值班员'),
-    生效版本: `v1.${id}`,
-    附注: `关联报警#${alertRow.id}`,
+  return mutateRows('handover', (rows) => {
+    const existing = rows.find((r) => String(r['附注'] || '').includes(`关联报警#${alertRow.id}`))
+    if (existing) return { rows, result: existing }
+    const id = Math.max(0, ...rows.map((r) => Number(r.id) || 0)) + 1
+    const todo: EntryRow = {
+      id,
+      status: '草稿',
+      pending: true,
+      abnormal: true,
+      交班人员: String(alertRow['负责人'] || '当前班次'),
+      接班人员: '下一班次',
+      待办事项: `超标报警待处理：${alertRow['监测项目']} - ${alertRow['超标倍数']}`,
+      登记编号: `HAND-${String(id).padStart(4, '0')}`,
+      负责人: String(alertRow['通知对象'] || '值班员'),
+      生效版本: `v1.${id}`,
+      附注: `关联报警#${alertRow.id}`,
+    }
+    return { rows: [...rows, todo], result: todo }
+  })
+}
+
+/** 取编号末段作为溯源令牌（CAL-INT76 → INT76，SAMPLE-0001 → 0001） */
+function codeToken(code: string): string {
+  const parts = String(code).split(/[^A-Za-z0-9]+/).filter(Boolean)
+  return parts.length > 0 ? parts[parts.length - 1] : String(code)
+}
+
+/** 报警溯源：查回触发它的标样核查（消费者：alert→calibration） */
+export function getCalibrationForAlert(alertRow: EntryRow): EntryRow | null {
+  const rows = listRows('calibration')
+  const note = String(alertRow['附注'] || '')
+  const match = note.match(/标样核查#(\d+)/)
+  if (match) {
+    const hit = rows.find((r) => Number(r.id) === Number(match[1]))
+    if (hit) return hit
   }
-  saveRows('handover', [...handoverRows, todo])
-  return todo
+  const project = String(alertRow['监测项目'] || '')
+  if (project.startsWith('标样核查-')) {
+    const code = project.slice('标样核查-'.length)
+    return rows.find((r) => String(r['标样编号'] || '') === code) ?? null
+  }
+  return null
+}
+
+/** 报警溯源：查回核查对应的样品流转来源（消费者：alert→transfer）
+ *  来源被撤回时照样返回，撤回不等于已签收，详情里要能看到真实状态。 */
+export function getSourceTransferForAlert(alertRow: EntryRow): EntryRow | null {
+  const cal = getCalibrationForAlert(alertRow)
+  if (!cal) return null
+  const token = codeToken(String(cal['标样编号'] || ''))
+  if (!token) return null
+  const transfers = listRows('transfer').filter((r) => {
+    const code = String(r['样品编号'] || '')
+    const other = codeToken(code)
+    return other !== '' && (code.includes(token) || token.includes(other))
+  })
+  return transfers.length > 0 ? transfers[transfers.length - 1] : null
 }
 
 /** 获取报警关联的审核记录（消费者：alert→audit） */

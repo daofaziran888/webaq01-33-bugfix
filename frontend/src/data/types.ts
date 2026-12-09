@@ -31,6 +31,8 @@ export type PageResult = {
 export type ActionResult = {
   ok: boolean
   message: string
+  /** 动作落盘后的最新记录，跨模块副作用要基于它继续处理，避免拿到动作前的旧状态。 */
+  row?: EntryRow
 }
 
 export type OverviewResult = {

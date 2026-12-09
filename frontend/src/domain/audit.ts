@@ -36,10 +36,11 @@ export function domainSnapshot(rows: EntryRow[]) {
 /** 获取审核关联的分析报告（消费者：audit→lab） */
 export function getLabReportForAudit(auditRow: EntryRow): EntryRow | null {
   const note = String(auditRow['附注'] || '')
+  const auditCode = String(auditRow['审核编号'] ?? '').substring(5, 9)
   const labRows = listRows('lab')
   for (const lab of labRows) {
     const sampleCode = String(lab['样本编号'] || '')
-    if (note.includes(sampleCode) || note.includes('分析报告') && String(lab['登记编号']).includes(auditRow['审核编号']?.substring(5, 9) || '')) {
+    if (note.includes(sampleCode) || note.includes('分析报告') && String(lab['登记编号']).includes(auditCode)) {
       return lab
     }
   }
@@ -60,8 +61,9 @@ export function getMonthlyReportForAudit(auditRow: EntryRow): EntryRow | null {
 
 /** 获取审核关联的超标报警（消费者：audit→alert） */
 export function getAlertsForAudit(auditRow: EntryRow): EntryRow[] {
+  const auditCode = String(auditRow['审核编号'] ?? '').substring(5, 9)
   return listRows('alert').filter((r) =>
-    String(r['附注'] || '').includes(`#${auditRow.id}`) || String(r['登记编号']).includes(auditRow['审核编号']?.substring(5, 9) || '')
+    String(r['附注'] || '').includes(`#${auditRow.id}`) || String(r['登记编号']).includes(auditCode)
   )
 }
 

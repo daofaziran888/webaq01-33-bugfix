@@ -79,14 +79,14 @@ describe('water 水质超标 → alert 报警', () => {
 
   it('isWaterExceeding 正确判断超标', async () => {
     const { isWaterExceeding } = await import('@/domain/water')
-    const exceeded = isWaterExceeding({ 溶解氧值: '3.0', 浊度读数: '5.0' } as EntryRow)
+    const exceeded = isWaterExceeding({ 溶解氧值: '3.0', 浊度读数: '5.0' } as unknown as EntryRow)
     expect(exceeded.overall).toBe(true)
     expect(exceeded.dissolved).toBe(true)
   })
 
   it('isWaterExceeding 正常值不超标', async () => {
     const { isWaterExceeding } = await import('@/domain/water')
-    const ok = isWaterExceeding({ 溶解氧值: '8.0', 浊度读数: '5.0' } as EntryRow)
+    const ok = isWaterExceeding({ 溶解氧值: '8.0', 浊度读数: '5.0' } as unknown as EntryRow)
     expect(ok.overall).toBe(false)
   })
 
@@ -146,13 +146,13 @@ describe('noise/air 监测 → alert 报警', () => {
 
   it('noise isNoiseExceeding 检测超标', async () => {
     const { isNoiseExceeding } = await import('@/domain/noise')
-    expect(isNoiseExceeding({ 分贝读数: '85' } as EntryRow)).toBe(true)
-    expect(isNoiseExceeding({ 分贝读数: '50' } as EntryRow)).toBe(false)
+    expect(isNoiseExceeding({ 分贝读数: '85' } as unknown as EntryRow)).toBe(true)
+    expect(isNoiseExceeding({ 分贝读数: '50' } as unknown as EntryRow)).toBe(false)
   })
 
   it('air isAirExceeding 检测超标', async () => {
     const { isAirExceeding } = await import('@/domain/air')
-    const result = isAirExceeding({ 二氧化硫: '0.8', 氮氧化物: '0.1' } as EntryRow)
+    const result = isAirExceeding({ 二氧化硫: '0.8', 氮氧化物: '0.1' } as unknown as EntryRow)
     expect(result.overall).toBe(true)
     expect(result.so2).toBe(true)
     expect(result.nox).toBe(false)
@@ -213,13 +213,13 @@ describe('flow 流量测定 → water/sediment 关联', () => {
 
   it('calculateFlowRate 正确计算流量', async () => {
     const { calculateFlowRate } = await import('@/domain/flow')
-    const rate = calculateFlowRate({ 流速读数: '2.5', 过流面积: '10.0' } as EntryRow)
+    const rate = calculateFlowRate({ 流速读数: '2.5', 过流面积: '10.0' } as unknown as EntryRow)
     expect(rate).toBe(25.0)
   })
 
   it('calculateFlowRate 非数值返回 null', async () => {
     const { calculateFlowRate } = await import('@/domain/flow')
-    expect(calculateFlowRate({ 流速读数: 'abc', 过流面积: '10.0' } as EntryRow)).toBeNull()
+    expect(calculateFlowRate({ 流速读数: 'abc', 过流面积: '10.0' } as unknown as EntryRow)).toBeNull()
   })
 
   it('sectionMonitoringSnapshot 返回完整数据', async () => {
@@ -474,7 +474,7 @@ describe('device 设备 → calibration + handover', () => {
   it('isMaintenanceOverdue 检测过期设备', async () => {
     const { isMaintenanceOverdue } = await import('@/domain/device')
     const pastDate = '2020-01-01'
-    expect(isMaintenanceOverdue({ 下次维护: pastDate } as EntryRow)).toBe(true)
+    expect(isMaintenanceOverdue({ 下次维护: pastDate } as unknown as EntryRow)).toBe(true)
   })
 
   it('getCalibrationsForDevice 可以查到关联核查', async () => {
@@ -717,8 +717,8 @@ describe('sediment 底泥 → flow/soil', () => {
 
   it('isSedimentThicknessHigh 检测异常泥层', async () => {
     const { isSedimentThicknessHigh } = await import('@/domain/sediment')
-    expect(isSedimentThicknessHigh({ 泥层厚度: '80' } as EntryRow)).toBe(true)
-    expect(isSedimentThicknessHigh({ 泥层厚度: '20' } as EntryRow)).toBe(false)
+    expect(isSedimentThicknessHigh({ 泥层厚度: '80' } as unknown as EntryRow)).toBe(true)
+    expect(isSedimentThicknessHigh({ 泥层厚度: '20' } as unknown as EntryRow)).toBe(false)
   })
 
   it('getFlowForSedimentSection 可以查到关联', async () => {
@@ -743,8 +743,8 @@ describe('soil 土壤检测 → sediment/lab', () => {
 
   it('isSoilHeavyMetalExceeding 检测重金属超标', async () => {
     const { isSoilHeavyMetalExceeding } = await import('@/domain/soil')
-    expect(isSoilHeavyMetalExceeding({ 重金属: '150' } as EntryRow)).toBe(true)
-    expect(isSoilHeavyMetalExceeding({ 重金属: '50' } as EntryRow)).toBe(false)
+    expect(isSoilHeavyMetalExceeding({ 重金属: '150' } as unknown as EntryRow)).toBe(true)
+    expect(isSoilHeavyMetalExceeding({ 重金属: '50' } as unknown as EntryRow)).toBe(false)
   })
 
   it('getSoilBySedimentSection 可以查到关联', async () => {
@@ -791,13 +791,13 @@ describe('domain index 注册完整性', () => {
       'lab', 'photo', 'flow', 'plankton', 'sediment', 'alert', 'transfer',
       'calibration', 'monthly', 'handover', 'audit']
     for (const key of keys) {
-      expect(() => domainFor(key)).not.toThrow()
-      const d = domainFor(key)
+      const d = await domainFor(key)
       expect(d).toHaveProperty('MODULE')
       expect(d).toHaveProperty('validate')
       expect(d).toHaveProperty('actionTarget')
       expect(d).toHaveProperty('domainSnapshot')
     }
+    await expect(domainFor('unknown-module')).rejects.toThrow()
   })
 })
 
@@ -867,5 +867,190 @@ describe('集成测试：跨模块完整数据流', () => {
     audit['审核结论'] = '不通过-数据异常'
     const { revertCount } = rejectAuditAndRevert(audit)
     expect(revertCount).toBeGreaterThanOrEqual(0)
+  })
+})
+
+// ============================================================
+// 19. 跨页保存与核查-报警-样品联动回归
+// ============================================================
+describe('跨页保存与核查-报警-样品联动', () => {
+  beforeAll(() => resetAllData())
+
+  it('另一页面基于过期快照保存时，已完成的核查与报警不被清掉', async () => {
+    const { runAction } = await import('@/api/local-service')
+    const { storageKey } = await import('@/data/local-store')
+
+    // 本上下文先读出旧快照（相当于样品流转页早已打开，缓存停在这一版）
+    allRows()
+
+    // 页面A在另一个标签页登记核查、完成核查并触发报警：直接写入存储
+    const snapshot = JSON.parse(window.localStorage.getItem(storageKey()) || '{}')
+    const calId = Math.max(0, ...snapshot.calibration.map((r: EntryRow) => Number(r.id) || 0)) + 1
+    const alertId = Math.max(0, ...snapshot.alert.map((r: EntryRow) => Number(r.id) || 0)) + 1
+    snapshot.calibration = [
+      ...snapshot.calibration,
+      {
+        id: calId,
+        status: '已确认',
+        pending: false,
+        abnormal: false,
+        标样编号: 'CAL-INT76',
+        标样浓度: '100mg/L',
+        核查结果: '异常-偏差超限',
+        登记编号: 'CAL-INT76',
+        负责人: '质控员',
+        生效版本: 'v1',
+        附注: '',
+      },
+    ]
+    snapshot.alert = [
+      ...snapshot.alert,
+      {
+        id: alertId,
+        status: '草稿',
+        pending: true,
+        abnormal: true,
+        监测项目: '标样核查-CAL-INT76',
+        超标倍数: '核查结果：异常-偏差超限（标样浓度：100mg/L）',
+        通知对象: '质控员',
+        登记编号: `ALRT-${String(alertId).padStart(4, '0')}`,
+        负责人: '质控员',
+        生效版本: `v1.${alertId}`,
+        附注: `由标样核查#${calId}触发`,
+      },
+    ]
+    window.localStorage.setItem(storageKey(), JSON.stringify(snapshot))
+    // 注意：本上下文的缓存仍是旧快照，没有这条核查与报警
+
+    // 样品流转页撤回送样记录：走服务层保存
+    const transferId = Number(snapshot.transfer[0].id)
+    const result = await runAction('transfer', transferId, '撤回记录')
+    expect(result.ok).toBe(true)
+
+    // 核查不能退回草稿，报警也不能丢，送样记录确实是已撤回
+    const fresh = JSON.parse(window.localStorage.getItem(storageKey()) || '{}')
+    const calAfter = fresh.calibration.find((r: EntryRow) => Number(r.id) === calId)
+    expect(calAfter?.status).toBe('已确认')
+    expect(calAfter?.['核查结果']).toBe('异常-偏差超限')
+    expect(fresh.alert.some((r: EntryRow) => String(r['附注']).includes(`标样核查#${calId}触发`))).toBe(true)
+    expect(fresh.transfer[0].status).toBe('已撤回')
+  })
+
+  it('已撤回的送样单不能再当作已签收', async () => {
+    const { runAction } = await import('@/api/local-service')
+    const withdrawn = allRows()['transfer'][0]
+    expect(withdrawn.status).toBe('已撤回')
+    for (const action of ['登记流转', '提交确认', '撤回记录']) {
+      const result = await runAction('transfer', Number(withdrawn.id), action)
+      expect(result.ok).toBe(false)
+    }
+    expect(allRows()['transfer'][0].status).toBe('已撤回')
+  })
+
+  it('同一核查并发提交只产生一份报警，最新结果回写台账', async () => {
+    const { checkCalibrationAndAlert } = await import('@/domain/calibration')
+    const calRow = allRows()['calibration'].find((r) => String(r['标样编号']) === 'CAL-INT76')
+    expect(calRow).toBeDefined()
+    if (!calRow) return
+    const before = allRows()['alert'].length
+    const first = checkCalibrationAndAlert(calRow)
+    const second = checkCalibrationAndAlert(calRow)
+    const after = allRows()['alert']
+    expect(first).not.toBeNull()
+    expect(first?.id).toBe(second?.id)
+    expect(after.length).toBe(before)
+    const linked = after.filter((r) => String(r['附注'] || '').includes(`标样核查#${calRow.id}`))
+    expect(linked.length).toBe(1)
+    expect(String(linked[0]['超标倍数'])).toContain('异常-偏差超限')
+    // 核查记录上能查回报警编号
+    const calAfter = allRows()['calibration'].find((r) => Number(r.id) === Number(calRow.id))
+    expect(String(calAfter?.['附注'] || '')).toContain(`报警#${linked[0].id}`)
+  })
+
+  it('报警可发出并生成交班待办，详情能查回已完成的核查与撤回来源', async () => {
+    const { runAction } = await import('@/api/local-service')
+    const { getCalibrationForAlert, getSourceTransferForAlert, createHandoverOnAlertConfirm } = await import('@/domain/alert')
+
+    // 原来源送样单（已撤回）
+    const transfers = allRows()['transfer']
+    const sourceId = Math.max(0, ...transfers.map((t) => Number(t.id) || 0)) + 1
+    saveRows('transfer', [
+      ...transfers,
+      {
+        id: sourceId,
+        status: '已撤回',
+        pending: false,
+        abnormal: true,
+        样品编号: 'SMP-INT76',
+        接收单位: '中心实验室',
+        送样日期: '2026-12-01',
+        登记编号: 'TR-INT76',
+        负责人: '送样员',
+        生效版本: 'v1',
+        附注: '',
+      },
+    ])
+
+    const alertRow = allRows()['alert'].find((r) => String(r['附注'] || '').includes('标样核查#'))
+    expect(alertRow).toBeDefined()
+    if (!alertRow) return
+
+    // 从报警查回实际已完成的核查与原来源
+    const cal = getCalibrationForAlert(alertRow)
+    expect(cal?.status).toBe('已确认')
+    expect(String(cal?.['核查结果'])).toContain('异常')
+    const source = getSourceTransferForAlert(alertRow)
+    expect(source).not.toBeNull()
+    expect(source?.status).toBe('已撤回')
+
+    // 发出报警 → 已确认 + 交班待办；重复发出不产生第二份待办
+    const sent = await runAction('alert', Number(alertRow.id), '发出报警')
+    expect(sent.ok).toBe(true)
+    const freshAlert = sent.row ?? alertRow
+    expect(freshAlert.status).toBe('已确认')
+    const handoverBefore = allRows()['handover'].length
+    const todo1 = createHandoverOnAlertConfirm(freshAlert)
+    const todo2 = createHandoverOnAlertConfirm(freshAlert)
+    expect(todo1).not.toBeNull()
+    expect(todo1?.id).toBe(todo2?.id)
+    expect(allRows()['handover'].length).toBe(handoverBefore + 1)
+    expect(String(todo1?.['待办事项'] || '')).toContain('超标报警')
+  })
+
+  it('样品流转与标样核查读同一份保存，撤回后仍保留实际核查结果', async () => {
+    const { getCalibrationsForTransferSample, getAlertsForTransferSample } = await import('@/domain/transfer')
+    const cals = getCalibrationsForTransferSample('SMP-INT76')
+    expect(cals.length).toBeGreaterThan(0)
+    expect(cals[0].status).toBe('已确认')
+    expect(String(cals[0]['核查结果'])).toContain('异常')
+    const alerts = getAlertsForTransferSample('SMP-INT76')
+    expect(alerts.length).toBe(1)
+    expect(alerts[0].status).toBe('已确认')
+  })
+
+  it('另一页面写入后，本页通过 storage 事件读到最新数据', async () => {
+    const { storageKey } = await import('@/data/local-store')
+    const before = allRows()['device'].length
+    // 模拟另一个标签页写入
+    const snapshot = JSON.parse(window.localStorage.getItem(storageKey()) || '{}')
+    snapshot.device = [
+      ...snapshot.device,
+      {
+        id: 9001,
+        status: '草稿',
+        pending: true,
+        abnormal: false,
+        设备编号: 'DEVI-9001',
+        校准日期: '2026-12-09',
+        下次维护: '2027-01-01',
+        登记编号: 'DEVI-9001',
+        负责人: '设备管理员',
+        生效版本: 'v1',
+        附注: '',
+      },
+    ]
+    window.localStorage.setItem(storageKey(), JSON.stringify(snapshot))
+    window.dispatchEvent(new StorageEvent('storage', { key: storageKey() }))
+    expect(allRows()['device'].length).toBe(before + 1)
   })
 })

@@ -1,4 +1,4 @@
-import { listRows, saveRows } from '@/data/local-store'
+import { listRows, mutateRows, saveRows } from '@/data/local-store'
 import type { EntryRow } from '@/data/types'
 
 export const MODULE = 'calibration'
@@ -47,27 +47,62 @@ export function getTransferForCalibration(calCode: string): EntryRow[] {
   )
 }
 
-/** 核查结果异常时触发报警（写入者：calibration→alert） */
+/** 核查结果异常时触发报警（写入者：calibration→alert）
+ *  同一核查只保留一条报警：已存在就把最新核查结果回写到报警台账，
+ *  并发或重复提交不会产生第二份报警。 */
 export function checkCalibrationAndAlert(calRow: EntryRow): EntryRow | null {
   const result = String(calRow['核查结果'] || '')
   if (!result.includes('异常') && !result.includes('不合格') && !result.includes('偏差')) return null
-  const alertRows = listRows('alert')
-  const id = Math.max(0, ...alertRows.map((r) => Number(r.id) || 0)) + 1
-  const alert: EntryRow = {
-    id,
-    status: '草稿',
-    pending: true,
-    abnormal: true,
-    监测项目: `标样核查-${calRow['标样编号']}`,
-    超标倍数: `核查结果：${result}（标样浓度：${calRow['标样浓度']}）`,
-    通知对象: String(calRow['负责人'] || '质控主管'),
-    登记编号: `ALRT-${String(id).padStart(4, '0')}`,
-    负责人: String(calRow['负责人'] || '系统'),
-    生效版本: `v1.${id}`,
-    附注: `由标样核查#${calRow.id}触发`,
+  const factor = `核查结果：${result}（标样浓度：${calRow['标样浓度']}）`
+  const target = String(calRow['负责人'] || '质控主管')
+  const alert = mutateRows('alert', (rows) => {
+    const existing = rows.find((r) => String(r['附注'] || '').includes(`标样核查#${calRow.id}触发`))
+    if (existing) {
+      const updated: EntryRow = {
+        ...existing,
+        超标倍数: factor,
+        通知对象: target,
+        负责人: String(calRow['负责人'] || existing['负责人'] || '系统'),
+      }
+      return { rows: rows.map((r) => (Number(r.id) === Number(existing.id) ? updated : r)), result: updated }
+    }
+    const id = Math.max(0, ...rows.map((r) => Number(r.id) || 0)) + 1
+    const created: EntryRow = {
+      id,
+      status: '草稿',
+      pending: true,
+      abnormal: true,
+      监测项目: `标样核查-${calRow['标样编号']}`,
+      超标倍数: factor,
+      通知对象: target,
+      登记编号: `ALRT-${String(id).padStart(4, '0')}`,
+      负责人: String(calRow['负责人'] || '系统'),
+      生效版本: `v1.${id}`,
+      附注: `由标样核查#${calRow.id}触发`,
+    }
+    return { rows: [...rows, created], result: created }
+  })
+  // 把报警编号回写到核查记录上，核查列表与报警台账可以互相查回。
+  const calRows = listRows('calibration')
+  const index = calRows.findIndex((r) => Number(r.id) === Number(calRow.id))
+  if (index >= 0 && !String(calRows[index]['附注'] || '').includes(`报警#${alert.id}`)) {
+    const note = String(calRows[index]['附注'] || '')
+    const updated = { ...calRows[index], 附注: note ? `${note}；已生成报警#${alert.id}` : `已生成报警#${alert.id}` }
+    const next = [...calRows]
+    next[index] = updated
+    saveRows('calibration', next)
   }
-  saveRows('alert', [...alertRows, alert])
   return alert
+}
+
+/** 查回核查触发的报警（消费者：calibration→alert） */
+export function getAlertsForCalibration(calRow: EntryRow): EntryRow[] {
+  const code = String(calRow['标样编号'] || '')
+  return listRows('alert').filter((r) => {
+    const note = String(r['附注'] || '')
+    if (note.includes(`标样核查#${calRow.id}`)) return true
+    return code !== '' && String(r['监测项目'] || '') === `标样核查-${code}`
+  })
 }
 
 /** 核查确认后更新设备校准状态通知（写入者：calibration→device 反馈） */

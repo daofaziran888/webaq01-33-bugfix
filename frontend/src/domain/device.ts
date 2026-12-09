@@ -1,4 +1,4 @@
-import { listRows, saveRows } from '@/data/local-store'
+import { listRows, mutateRows } from '@/data/local-store'
 import type { EntryRow } from '@/data/types'
 
 export const MODULE = 'device'
@@ -49,24 +49,28 @@ export function getCalibrationsForDevice(deviceCode: string): EntryRow[] {
   )
 }
 
-/** 设备到期时自动生成班次交班待办（写入者：device→handover） */
+/** 设备到期时自动生成班次交班待办（写入者：device→handover）
+ *  同一台设备只保留一条待办，重复提交不会塞给交班页两份。 */
 export function createHandoverTodoForOverdueDevice(deviceRow: EntryRow): void {
   if (!isMaintenanceOverdue(deviceRow)) return
-  const handoverRows = listRows('handover')
-  const id = Math.max(0, ...handoverRows.map((r) => Number(r.id) || 0)) + 1
-  const todo: EntryRow = {
-    id,
-    status: '草稿',
-    pending: true,
-    abnormal: true,
-    交班人员: String(deviceRow['负责人'] || '设备管理员'),
-    接班人员: '维护班组',
-    待办事项: `设备 ${deviceRow['设备编号']} 已过期未维护，校准日期：${deviceRow['校准日期']}，下次维护：${deviceRow['下次维护']}`,
-    登记编号: `HAND-${String(id).padStart(4, '0')}`,
-    负责人: String(deviceRow['负责人'] || '设备管理员'),
-    生效版本: `v1.${id}`,
-    附注: `由设备#${deviceRow.id}自动生成`,
-  }
-  saveRows('handover', [...handoverRows, todo])
+  mutateRows('handover', (rows) => {
+    const existing = rows.find((r) => String(r['附注'] || '').includes(`由设备#${deviceRow.id}自动生成`))
+    if (existing) return { rows, result: existing }
+    const id = Math.max(0, ...rows.map((r) => Number(r.id) || 0)) + 1
+    const todo: EntryRow = {
+      id,
+      status: '草稿',
+      pending: true,
+      abnormal: true,
+      交班人员: String(deviceRow['负责人'] || '设备管理员'),
+      接班人员: '维护班组',
+      待办事项: `设备 ${deviceRow['设备编号']} 已过期未维护，校准日期：${deviceRow['校准日期']}，下次维护：${deviceRow['下次维护']}`,
+      登记编号: `HAND-${String(id).padStart(4, '0')}`,
+      负责人: String(deviceRow['负责人'] || '设备管理员'),
+      生效版本: `v1.${id}`,
+      附注: `由设备#${deviceRow.id}自动生成`,
+    }
+    return { rows: [...rows, todo], result: todo }
+  })
 }
 
